@@ -9,7 +9,7 @@ import { mapWithConcurrency } from './utils/concurrency';
 import { convertImageFile } from './utils/convert';
 import { calculatePercentSaved } from './utils/format';
 import { buildOutputName } from './utils/rename';
-import { detectOutputFormatSupport, isSupportedInputFile } from './utils/support';
+import { detectOutputFormatSupport, isLossyOutputFormat, isSupportedInputFile } from './utils/support';
 import { downloadBlob, downloadZip } from './utils/zip';
 
 const SETTINGS_STORAGE_KEY = 'file-type-converter-settings-v1';
@@ -26,6 +26,11 @@ const DEFAULT_SETTINGS: ConversionSettings = {
     mode: 'suffix',
     suffix: '_converted',
     pattern: '{name}-{width}w',
+  },
+  compression: {
+    mode: 'quality',
+    targetValue: 300,
+    targetUnit: 'KB',
   },
   concurrency: 3,
 };
@@ -158,10 +163,16 @@ function App() {
       return;
     }
 
+    const lossyOutput = isLossyOutputFormat(settings.outputFormat);
+
     const activeSettings: ConversionSettings = {
       ...settings,
       resize: { ...settings.resize },
       rename: { ...settings.rename },
+      compression: {
+        ...settings.compression,
+        mode: lossyOutput ? settings.compression.mode : 'quality',
+      },
     };
 
     setIsConverting(true);
@@ -412,6 +423,20 @@ function normalizeSettings(input: Partial<ConversionSettings>): ConversionSettin
       pattern:
         typeof input.rename?.pattern === 'string' ? input.rename.pattern : DEFAULT_SETTINGS.rename.pattern,
     },
+    compression: {
+      mode: isCompressionMode(input.compression?.mode)
+        ? input.compression.mode
+        : DEFAULT_SETTINGS.compression.mode,
+      targetValue: clampInteger(
+        input.compression?.targetValue,
+        1,
+        100000,
+        DEFAULT_SETTINGS.compression.targetValue,
+      ),
+      targetUnit: isTargetSizeUnit(input.compression?.targetUnit)
+        ? input.compression.targetUnit
+        : DEFAULT_SETTINGS.compression.targetUnit,
+    },
     concurrency: clampInteger(input.concurrency, 1, 6, DEFAULT_SETTINGS.concurrency),
   };
 }
@@ -426,6 +451,14 @@ function isResizeMode(value: unknown): value is ConversionSettings['resize']['mo
 
 function isRenameMode(value: unknown): value is ConversionSettings['rename']['mode'] {
   return value === 'keep' || value === 'suffix' || value === 'pattern';
+}
+
+function isCompressionMode(value: unknown): value is ConversionSettings['compression']['mode'] {
+  return value === 'quality' || value === 'target-size';
+}
+
+function isTargetSizeUnit(value: unknown): value is ConversionSettings['compression']['targetUnit'] {
+  return value === 'KB' || value === 'MB';
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

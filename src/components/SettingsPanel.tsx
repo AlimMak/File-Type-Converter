@@ -26,6 +26,8 @@ function SettingsPanel({
   onConvert,
 }: SettingsPanelProps) {
   const lossy = isLossyOutputFormat(settings.outputFormat);
+  const targetSizeAvailable = lossy;
+  const usingTargetSizeMode = settings.compression.mode === 'target-size';
 
   const updateSettings = (patch: Partial<ConversionSettings>): void => {
     onSettingsChange({
@@ -40,6 +42,16 @@ function SettingsPanel({
       resize: {
         ...settings.resize,
         mode,
+      },
+    });
+  };
+
+  const updateCompression = (patch: Partial<ConversionSettings['compression']>): void => {
+    onSettingsChange({
+      ...settings,
+      compression: {
+        ...settings.compression,
+        ...patch,
       },
     });
   };
@@ -69,29 +81,108 @@ function SettingsPanel({
       <div>
         <div className="mb-2 flex items-center justify-between">
           <p className="text-sm font-semibold text-slate-200">Quality</p>
-          <span className="font-mono text-xs text-cyan-300">{Math.round(settings.quality * 100)}</span>
+          {!usingTargetSizeMode ? (
+            <span className="font-mono text-xs text-cyan-300">{Math.round(settings.quality * 100)}</span>
+          ) : null}
         </div>
 
-        <input
-          type="range"
-          min={10}
-          max={100}
-          step={1}
-          disabled={disabled || !lossy}
-          className="w-full accent-cyan-400 disabled:opacity-40"
-          value={Math.round(settings.quality * 100)}
-          onChange={(event) => {
-            updateSettings({
-              quality: Number(event.target.value) / 100,
-            });
-          }}
-        />
+        <p className="mb-2 text-xs text-slate-400">Compression mode</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
+              settings.compression.mode === 'quality'
+                ? 'border-cyan-500 bg-cyan-500/10 text-cyan-300'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+            }`}
+            disabled={disabled}
+            onClick={() => {
+              updateCompression({ mode: 'quality' });
+            }}
+          >
+            Manual quality
+          </button>
+          <button
+            type="button"
+            className={`rounded-lg border px-3 py-2 text-xs font-medium transition ${
+              settings.compression.mode === 'target-size'
+                ? 'border-cyan-500 bg-cyan-500/10 text-cyan-300'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500'
+            } disabled:cursor-not-allowed disabled:opacity-45`}
+            disabled={disabled || !targetSizeAvailable}
+            onClick={() => {
+              updateCompression({ mode: 'target-size' });
+            }}
+          >
+            Target size
+          </button>
+        </div>
 
-        <p className="mt-1 text-xs text-slate-400">
-          {lossy
-            ? 'Applies to JPG, WEBP, and AVIF output.'
-            : 'Lossless format selected. Quality slider is disabled.'}
-        </p>
+        {usingTargetSizeMode ? (
+          <div className="mt-3 space-y-2">
+            <div className="flex gap-2">
+              <input
+                type="number"
+                min={1}
+                max={100000}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
+                value={settings.compression.targetValue}
+                disabled={disabled || !targetSizeAvailable}
+                onChange={(event) => {
+                  const nextTargetValue = Number(event.target.value);
+                  updateCompression({
+                    targetValue: Number.isFinite(nextTargetValue)
+                      ? Math.max(1, Math.min(100000, Math.round(nextTargetValue)))
+                      : 1,
+                  });
+                }}
+              />
+              <select
+                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
+                value={settings.compression.targetUnit}
+                disabled={disabled || !targetSizeAvailable}
+                onChange={(event) => {
+                  updateCompression({
+                    targetUnit: event.target.value as ConversionSettings['compression']['targetUnit'],
+                  });
+                }}
+              >
+                <option value="KB">KB</option>
+                <option value="MB">MB</option>
+              </select>
+            </div>
+
+            <p className="text-xs text-slate-400">Best-effort binary search (8 tries).</p>
+          </div>
+        ) : (
+          <div className="mt-3">
+            <input
+              type="range"
+              min={10}
+              max={100}
+              step={1}
+              disabled={disabled || !lossy}
+              className="w-full accent-cyan-400 disabled:opacity-40"
+              value={Math.round(settings.quality * 100)}
+              onChange={(event) => {
+                updateSettings({
+                  quality: Number(event.target.value) / 100,
+                });
+              }}
+            />
+            <p className="mt-1 text-xs text-slate-400">
+              {lossy
+                ? 'Applies to JPG, WEBP, and AVIF output.'
+                : 'Lossless format selected. Quality slider is disabled.'}
+            </p>
+          </div>
+        )}
+
+        {!targetSizeAvailable ? (
+          <p className="mt-2 text-xs text-amber-300">
+            Target-size mode is only available for JPG, WEBP, and AVIF output.
+          </p>
+        ) : null}
       </div>
 
       <div>

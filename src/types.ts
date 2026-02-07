@@ -3,6 +3,8 @@ export type OutputFormat = 'png' | 'jpg' | 'webp' | 'avif';
 export type FileStatus = 'queued' | 'converting' | 'done' | 'failed';
 export type ResizeMode = 'original' | 'width' | 'percentage';
 export type RenameMode = 'keep' | 'suffix' | 'pattern';
+export type CompressionMode = 'quality' | 'target-size';
+export type TargetSizeUnit = 'KB' | 'MB';
 
 export interface ResizeSettings {
   mode: ResizeMode;
@@ -16,11 +18,18 @@ export interface RenameSettings {
   pattern: string;
 }
 
+export interface CompressionSettings {
+  mode: CompressionMode;
+  targetValue: number;
+  targetUnit: TargetSizeUnit;
+}
+
 export interface ConversionSettings {
   outputFormat: OutputFormat;
   quality: number;
   resize: ResizeSettings;
   rename: RenameSettings;
+  compression: CompressionSettings;
   concurrency: number;
 }
 

@@ -1,4 +1,4 @@
-import type { ConversionSettings, ResizeSettings } from '../types';
+import type { ConversionSettings, ResizeSettings, TargetSizeUnit } from '../types';
 import { isGifFile, isLossyOutputFormat, outputFormatToMime } from './support';
 
 export interface ConvertedImageData {
@@ -14,6 +14,10 @@ interface DecodedImage {
   height: number;
   cleanup: () => void;
 }
+
+const MIN_QUALITY = 0.1;
+const MAX_QUALITY = 1;
+const TARGET_SEARCH_ITERATIONS = 8;
 
 export async function convertImageFile(
   file: File,
@@ -31,17 +35,25 @@ export async function convertImageFile(
   try {
     const targetDimensions = getTargetDimensions(decoded.width, decoded.height, settings.resize);
     const mimeType = outputFormatToMime(settings.outputFormat);
-    const quality = isLossyOutputFormat(settings.outputFormat)
-      ? clamp(settings.quality, 0.1, 1)
-      : undefined;
+    const lossyOutput = isLossyOutputFormat(settings.outputFormat);
 
-    const blob = await drawAndEncode(
-      decoded.source,
-      targetDimensions.width,
-      targetDimensions.height,
-      mimeType,
-      quality,
-    );
+    const blob =
+      lossyOutput && settings.compression.mode === 'target-size'
+        ? await encodeToTargetSize(
+            decoded.source,
+            targetDimensions.width,
+            targetDimensions.height,
+            mimeType,
+            settings.compression.targetValue,
+            settings.compression.targetUnit,
+          )
+        : await encodeAtQuality(
+            decoded.source,
+            targetDimensions.width,
+            targetDimensions.height,
+            mimeType,
+            lossyOutput ? clamp(settings.quality, MIN_QUALITY, MAX_QUALITY) : undefined,
+          );
 
     validateEncodedBlob(blob, mimeType);
 
@@ -54,6 +66,82 @@ export async function convertImageFile(
   } finally {
     decoded.cleanup();
   }
+}
+
+async function encodeAtQuality(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  mimeType: string,
+  quality?: number,
+): Promise<Blob> {
+  return drawAndEncode(source, width, height, mimeType, quality);
+}
+
+interface SearchCandidate {
+  blob: Blob;
+  quality: number;
+  distance: number;
+}
+
+async function encodeToTargetSize(
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+  mimeType: string,
+  targetValue: number,
+  targetUnit: TargetSizeUnit,
+): Promise<Blob> {
+  const targetBytes = targetToBytes(targetValue, targetUnit);
+  const initialBlob = await encodeAtQuality(source, width, height, mimeType, MIN_QUALITY);
+  let bestCandidate: SearchCandidate = {
+    blob: initialBlob,
+    quality: MIN_QUALITY,
+    distance: Math.abs(initialBlob.size - targetBytes),
+  };
+
+  const tryQuality = async (quality: number): Promise<Blob> => {
+    const clampedQuality = clamp(quality, MIN_QUALITY, MAX_QUALITY);
+    const blob = await encodeAtQuality(source, width, height, mimeType, clampedQuality);
+    const distance = Math.abs(blob.size - targetBytes);
+
+    if (
+      distance < bestCandidate.distance ||
+      (distance === bestCandidate.distance && clampedQuality > bestCandidate.quality)
+    ) {
+      bestCandidate = {
+        blob,
+        quality: clampedQuality,
+        distance,
+      };
+    }
+
+    return blob;
+  };
+
+  await tryQuality(MAX_QUALITY);
+
+  let low = MIN_QUALITY;
+  let high = MAX_QUALITY;
+
+  for (let index = 0; index < TARGET_SEARCH_ITERATIONS; index += 1) {
+    const quality = (low + high) / 2;
+    const blob = await tryQuality(quality);
+
+    if (blob.size > targetBytes) {
+      high = quality;
+    } else {
+      low = quality;
+    }
+  }
+
+  return bestCandidate.blob;
+}
+
+function targetToBytes(targetValue: number, targetUnit: TargetSizeUnit): number {
+  const normalizedTarget = Number.isFinite(targetValue) ? Math.max(1, Math.round(targetValue)) : 1;
+  const multiplier = targetUnit === 'MB' ? 1024 * 1024 : 1024;
+  return normalizedTarget * multiplier;
 }
 
 function getTargetDimensions(
