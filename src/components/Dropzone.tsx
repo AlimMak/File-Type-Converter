@@ -76,9 +76,9 @@ function Dropzone({ onFilesAdded, disabled = false }: DropzoneProps) {
       />
 
       <div className="flex flex-col items-center gap-3 text-center">
-        <p className="text-lg font-semibold text-slate-100">Drop image files here</p>
+        <p className="text-lg font-semibold text-slate-100">Drop files here</p>
         <p className="max-w-md text-sm text-slate-400">
-          PNG, JPG, WEBP, GIF (static only), AVIF. Files stay in your browser and never upload.
+          PNG, JPG, WEBP, GIF (static only), AVIF, PDF. Files stay in your browser and never upload.
         </p>
         <button
           type="button"

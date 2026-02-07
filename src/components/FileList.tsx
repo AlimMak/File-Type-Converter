@@ -4,6 +4,7 @@ import { formatBytes, formatMimeType } from '../utils/format';
 interface FileListProps {
   items: QueueItem[];
   onRemove: (id: string) => void;
+  onPdfSelectionChange: (id: string, value: string) => void;
 }
 
 const STATUS_CLASS_NAMES: Record<QueueItem['status'], string> = {
@@ -13,11 +14,11 @@ const STATUS_CLASS_NAMES: Record<QueueItem['status'], string> = {
   failed: 'bg-rose-500/20 text-rose-300',
 };
 
-function FileList({ items, onRemove }: FileListProps) {
+function FileList({ items, onRemove, onPdfSelectionChange }: FileListProps) {
   if (items.length === 0) {
     return (
       <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5 text-sm text-slate-400">
-        No files yet. Add one or more images to start converting.
+        No files yet. Add one or more files to start converting.
       </div>
     );
   }
@@ -40,7 +41,7 @@ function FileList({ items, onRemove }: FileListProps) {
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center px-1 text-center text-[10px] font-mono text-slate-400">
-                    PREVIEW
+                    {item.inputKind === 'pdf' ? 'PDF' : 'PREVIEW'}
                   </div>
                 )}
               </div>
@@ -56,6 +57,34 @@ function FileList({ items, onRemove }: FileListProps) {
                 <p className="font-mono text-xs text-slate-400">
                   {fileType} · {formatBytes(item.file.size)}
                 </p>
+
+                {item.inputKind === 'pdf' ? (
+                  <div className="mt-2 rounded-lg border border-slate-800 bg-slate-900/60 p-2.5">
+                    <div className="mb-1 flex items-center justify-between gap-2">
+                      <p className="text-xs font-medium text-slate-300">Page selection</p>
+                      <p className="text-xs text-slate-400">
+                        {item.pdfMetaLoading
+                          ? 'Reading page count...'
+                          : `Pages: ${item.pdfPageCount ?? 'Unknown'}`}
+                      </p>
+                    </div>
+
+                    <input
+                      type="text"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                      placeholder="all or 1,3-5"
+                      value={item.pdfPageSelection ?? ''}
+                      onChange={(event) => {
+                        onPdfSelectionChange(item.id, event.target.value);
+                      }}
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">Empty or "all" exports every page.</p>
+
+                    {item.pdfSelectionError ? (
+                      <p className="mt-1 text-xs text-amber-300">{item.pdfSelectionError}</p>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 {item.error ? (
                   <p className="mt-1 text-xs text-rose-300">{item.error}</p>

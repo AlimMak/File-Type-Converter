@@ -42,6 +42,10 @@ export function formatMimeType(mimeType: string): string {
     return 'UNKNOWN';
   }
 
+  if (mimeType.toLowerCase() === 'application/pdf') {
+    return 'PDF';
+  }
+
   const value = mimeType.toLowerCase().replace('image/', '');
   return value.toUpperCase();
 }

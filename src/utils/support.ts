@@ -17,12 +17,13 @@ const INPUT_MIME_TYPES = new Set([
   'image/webp',
   'image/gif',
   'image/avif',
+  'application/pdf',
 ]);
 
-const INPUT_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif']);
+const INPUT_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'pdf']);
 
 export const INPUT_ACCEPT =
-  '.png,.jpg,.jpeg,.webp,.gif,.avif,image/png,image/jpeg,image/webp,image/gif,image/avif';
+  '.png,.jpg,.jpeg,.webp,.gif,.avif,.pdf,image/png,image/jpeg,image/webp,image/gif,image/avif,application/pdf';
 
 export function outputFormatToMime(format: OutputFormat): string {
   return OUTPUT_MIME_TYPES[format];
@@ -42,6 +43,14 @@ export function isGifFile(file: Pick<File, 'name' | 'type'>): boolean {
   }
 
   return getFileExtension(file.name) === 'gif';
+}
+
+export function isPdfFile(file: Pick<File, 'name' | 'type'>): boolean {
+  if (file.type.toLowerCase() === 'application/pdf') {
+    return true;
+  }
+
+  return getFileExtension(file.name) === 'pdf';
 }
 
 export function isSupportedInputFile(file: Pick<File, 'name' | 'type'>): boolean {

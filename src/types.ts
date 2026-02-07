@@ -1,5 +1,6 @@
-export type InputFormat = 'png' | 'jpg' | 'jpeg' | 'webp' | 'gif' | 'avif';
+export type InputFormat = 'png' | 'jpg' | 'jpeg' | 'webp' | 'gif' | 'avif' | 'pdf';
 export type OutputFormat = 'png' | 'jpg' | 'webp' | 'avif';
+export type PdfOutputFormat = 'png' | 'jpg';
 export type FileStatus = 'queued' | 'converting' | 'done' | 'failed';
 export type ResizeMode = 'original' | 'width' | 'percentage';
 export type RenameMode = 'keep' | 'suffix' | 'pattern';
@@ -30,6 +31,10 @@ export interface ConversionSettings {
   resize: ResizeSettings;
   rename: RenameSettings;
   compression: CompressionSettings;
+  pdf: {
+    outputFormat: PdfOutputFormat;
+    renderScale: number;
+  };
   concurrency: number;
 }
 
@@ -48,8 +53,14 @@ export interface QueueItem {
   file: File;
   previewUrl: string;
   status: FileStatus;
+  inputKind: 'image' | 'pdf';
   error?: string;
+  pdfPageCount?: number;
+  pdfPageSelection?: string;
+  pdfSelectionError?: string;
+  pdfMetaLoading?: boolean;
   result?: ConvertedFile;
+  pageResults?: ConvertedFile[];
 }
 
 export interface FormatSupport {

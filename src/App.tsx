@@ -2,14 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Dropzone from './components/Dropzone';
 import FileList from './components/FileList';
 import ProgressBar from './components/ProgressBar';
-import ResultsPanel from './components/ResultsPanel';
+import ResultsPanel, { type ResultListEntry } from './components/ResultsPanel';
 import SettingsPanel from './components/SettingsPanel';
 import type { ConversionSettings, FormatSupport, OutputFormat, QueueItem } from './types';
 import { mapWithConcurrency } from './utils/concurrency';
 import { convertImageFile } from './utils/convert';
 import { calculatePercentSaved } from './utils/format';
+import { getPdfPageCount, parsePageSelection, renderPdfPagesToImages } from './utils/pdf';
 import { buildOutputName } from './utils/rename';
-import { detectOutputFormatSupport, isLossyOutputFormat, isSupportedInputFile } from './utils/support';
+import {
+  detectOutputFormatSupport,
+  isLossyOutputFormat,
+  isPdfFile,
+  isSupportedInputFile,
+} from './utils/support';
 import { downloadBlob, downloadZip } from './utils/zip';
 
 const SETTINGS_STORAGE_KEY = 'file-type-converter-settings-v1';
@@ -32,6 +38,10 @@ const DEFAULT_SETTINGS: ConversionSettings = {
     targetValue: 300,
     targetUnit: 'KB',
   },
+  pdf: {
+    outputFormat: 'png',
+    renderScale: 1.5,
+  },
   concurrency: 3,
 };
 
@@ -40,6 +50,10 @@ const DEFAULT_SUPPORT: FormatSupport = {
   canEncodeWebp: true,
   canEncodeAvif: false,
 };
+
+interface DownloadableResult extends ResultListEntry {
+  blob: Blob;
+}
 
 function App() {
   const [settings, setSettings] = useState<ConversionSettings>(() => loadStoredSettings());
@@ -124,27 +138,155 @@ function App() {
     [items],
   );
 
-  const addFiles = useCallback((files: File[]) => {
-    if (files.length === 0) {
-      return;
-    }
+  const hasPdfFiles = useMemo(() => items.some((item) => item.inputKind === 'pdf'), [items]);
 
-    setItems((previous) => {
-      const next = [...previous];
+  const hasPendingPdfMetadata = useMemo(
+    () => items.some((item) => item.inputKind === 'pdf' && item.pdfMetaLoading),
+    [items],
+  );
 
-      for (const file of files) {
-        const supported = isSupportedInputFile(file);
-        next.push({
-          id: createQueueId(),
-          file,
-          previewUrl: supported ? URL.createObjectURL(file) : '',
-          status: supported ? 'queued' : 'failed',
-          error: supported ? undefined : 'Unsupported file type. Use PNG, JPG, WEBP, GIF, or AVIF.',
+  const downloadableResults = useMemo(() => {
+    const results: DownloadableResult[] = [];
+
+    for (const item of items) {
+      if (item.result) {
+        results.push({
+          id: `${item.id}::image`,
+          blob: item.result.blob,
+          fileName: item.result.fileName,
+          size: item.result.size,
+          width: item.result.width,
+          height: item.result.height,
+          savedPercent: item.result.savedPercent,
         });
       }
 
-      return next;
-    });
+      if (item.pageResults) {
+        item.pageResults.forEach((pageResult, pageIndex) => {
+          results.push({
+            id: `${item.id}::page::${pageIndex + 1}`,
+            blob: pageResult.blob,
+            fileName: pageResult.fileName,
+            size: pageResult.size,
+            width: pageResult.width,
+            height: pageResult.height,
+            savedPercent: pageResult.savedPercent,
+          });
+        });
+      }
+    }
+
+    return results;
+  }, [items]);
+
+  const loadPdfMetadata = useCallback(async (itemId: string, file: File) => {
+    try {
+      const pageCount = await getPdfPageCount(file);
+
+      setItems((previous) =>
+        previous.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                inputKind: 'pdf',
+                pdfMetaLoading: false,
+                pdfPageCount: pageCount,
+                pdfPageSelection: item.pdfPageSelection ?? '',
+              }
+            : item,
+        ),
+      );
+    } catch (error) {
+      setItems((previous) =>
+        previous.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                inputKind: 'pdf',
+                pdfMetaLoading: false,
+                status: 'failed',
+                error: `Failed to read PDF metadata: ${getErrorMessage(error)}`,
+                pdfPageCount: undefined,
+              }
+            : item,
+        ),
+      );
+    }
+  }, []);
+
+  const addFiles = useCallback(
+    (files: File[]) => {
+      if (files.length === 0) {
+        return;
+      }
+
+      const nextItems: QueueItem[] = [];
+      const pendingPdfLoads: Array<{ id: string; file: File }> = [];
+
+      for (const file of files) {
+        const id = createQueueId();
+        const supported = isSupportedInputFile(file);
+        const pdfInput = isPdfFile(file);
+
+        if (!supported) {
+          nextItems.push({
+            id,
+            file,
+            inputKind: pdfInput ? 'pdf' : 'image',
+            previewUrl: '',
+            status: 'failed',
+            error: 'Unsupported file type. Use PNG, JPG, WEBP, GIF, AVIF, or PDF.',
+          });
+          continue;
+        }
+
+        if (pdfInput) {
+          nextItems.push({
+            id,
+            file,
+            inputKind: 'pdf',
+            previewUrl: '',
+            status: 'queued',
+            pdfMetaLoading: true,
+            pdfPageSelection: '',
+          });
+          pendingPdfLoads.push({ id, file });
+          continue;
+        }
+
+        nextItems.push({
+          id,
+          file,
+          inputKind: 'image',
+          previewUrl: URL.createObjectURL(file),
+          status: 'queued',
+        });
+      }
+
+      setItems((previous) => [...previous, ...nextItems]);
+
+      for (const pending of pendingPdfLoads) {
+        void loadPdfMetadata(pending.id, pending.file);
+      }
+    },
+    [loadPdfMetadata],
+  );
+
+  const updatePdfSelection = useCallback((id: string, value: string) => {
+    setItems((previous) =>
+      previous.map((item) => {
+        if (item.id !== id || item.inputKind !== 'pdf') {
+          return item;
+        }
+
+        return {
+          ...item,
+          pdfPageSelection: value,
+          pdfSelectionError: undefined,
+          error: item.error?.toLowerCase().startsWith('invalid page selection') ? undefined : item.error,
+        };
+      }),
+    );
   }, []);
 
   const removeFile = useCallback((id: string) => {
@@ -159,7 +301,7 @@ function App() {
   }, []);
 
   const runConversion = useCallback(async () => {
-    if (isConverting || convertibleItems.length === 0) {
+    if (isConverting || convertibleItems.length === 0 || hasPendingPdfMetadata) {
       return;
     }
 
@@ -172,6 +314,9 @@ function App() {
       compression: {
         ...settings.compression,
         mode: lossyOutput ? settings.compression.mode : 'quality',
+      },
+      pdf: {
+        ...settings.pdf,
       },
     };
 
@@ -188,7 +333,9 @@ function App() {
           ...item,
           status: 'queued',
           error: undefined,
+          pdfSelectionError: undefined,
           result: undefined,
+          pageResults: undefined,
         };
       }),
     );
@@ -202,54 +349,103 @@ function App() {
                   ...current,
                   status: 'converting',
                   error: undefined,
+                  pdfSelectionError: undefined,
                 }
               : current,
           ),
         );
 
+        const pdfItem = item.inputKind === 'pdf' || isPdfFile(item.file);
+
         try {
-          const converted = await convertImageFile(item.file, activeSettings);
-          const fileName = buildOutputName(item.file.name, activeSettings.rename, {
-            width: converted.width,
-            height: converted.height,
-            format: activeSettings.outputFormat,
-            index,
-          });
+          if (pdfItem) {
+            const pageCount = item.pdfPageCount ?? (await getPdfPageCount(item.file));
+            const selectedPages = parsePageSelection(item.pdfPageSelection ?? '', pageCount);
+            const renderedPages = await renderPdfPagesToImages(item.file, selectedPages, {
+              format: activeSettings.pdf.outputFormat,
+              quality: activeSettings.quality,
+              scale: activeSettings.pdf.renderScale,
+            });
 
-          const result = {
-            blob: converted.blob,
-            mimeType: converted.mimeType,
-            width: converted.width,
-            height: converted.height,
-            fileName,
-            size: converted.blob.size,
-            savedPercent: calculatePercentSaved(item.file.size, converted.blob.size),
-          };
+            const pageResults = renderedPages.map((page) => ({
+              blob: page.blob,
+              mimeType: page.blob.type || (activeSettings.pdf.outputFormat === 'jpg' ? 'image/jpeg' : 'image/png'),
+              width: page.width,
+              height: page.height,
+              fileName: page.fileName,
+              size: page.blob.size,
+              savedPercent: 0,
+            }));
 
-          setItems((previous) =>
-            previous.map((current) =>
-              current.id === item.id
-                ? {
-                    ...current,
-                    status: 'done',
-                    error: undefined,
-                    result,
-                  }
-                : current,
-            ),
-          );
+            setItems((previous) =>
+              previous.map((current) =>
+                current.id === item.id
+                  ? {
+                      ...current,
+                      inputKind: 'pdf',
+                      status: 'done',
+                      error: undefined,
+                      pdfSelectionError: undefined,
+                      pdfPageCount: pageCount,
+                      pdfMetaLoading: false,
+                      result: undefined,
+                      pageResults,
+                    }
+                  : current,
+              ),
+            );
+          } else {
+            const converted = await convertImageFile(item.file, activeSettings);
+            const fileName = buildOutputName(item.file.name, activeSettings.rename, {
+              width: converted.width,
+              height: converted.height,
+              format: activeSettings.outputFormat,
+              index,
+            });
+
+            const result = {
+              blob: converted.blob,
+              mimeType: converted.mimeType,
+              width: converted.width,
+              height: converted.height,
+              fileName,
+              size: converted.blob.size,
+              savedPercent: calculatePercentSaved(item.file.size, converted.blob.size),
+            };
+
+            setItems((previous) =>
+              previous.map((current) =>
+                current.id === item.id
+                  ? {
+                      ...current,
+                      inputKind: 'image',
+                      status: 'done',
+                      error: undefined,
+                      result,
+                      pageResults: undefined,
+                    }
+                  : current,
+              ),
+            );
+          }
         } catch (error) {
+          const message = getErrorMessage(error);
+
           setItems((previous) =>
-            previous.map((current) =>
-              current.id === item.id
-                ? {
-                    ...current,
-                    status: 'failed',
-                    error: getErrorMessage(error),
-                    result: undefined,
-                  }
-                : current,
-            ),
+            previous.map((current) => {
+              if (current.id !== item.id) {
+                return current;
+              }
+
+              return {
+                ...current,
+                status: 'failed',
+                error: message,
+                pdfSelectionError: pdfItem ? message : undefined,
+                result: undefined,
+                pageResults: undefined,
+              };
+            }),
           );
         } finally {
           setProcessedCount((value) => value + 1);
@@ -258,43 +454,53 @@ function App() {
     } finally {
       setIsConverting(false);
     }
-  }, [convertibleItems, isConverting, settings]);
+  }, [convertibleItems, hasPendingPdfMetadata, isConverting, settings]);
 
   const downloadSingle = useCallback(
-    (id: string) => {
-      const target = items.find((item) => item.id === id);
-      if (!target?.result) {
+    (resultId: string) => {
+      const target = downloadableResults.find((entry) => entry.id === resultId);
+      if (!target) {
         return;
       }
 
-      downloadBlob(target.result.blob, target.result.fileName);
+      downloadBlob(target.blob, target.fileName);
     },
-    [items],
+    [downloadableResults],
   );
 
   const downloadAll = useCallback(async () => {
-    const entries = items
-      .map((item) => item.result)
-      .filter((result): result is NonNullable<QueueItem['result']> => Boolean(result))
-      .map((result) => ({
-        name: result.fileName,
-        blob: result.blob,
-      }));
-
-    if (entries.length === 0 || isDownloadingZip) {
+    if (downloadableResults.length === 0 || isDownloadingZip) {
       return;
     }
 
     setIsDownloadingZip(true);
 
     try {
-      await downloadZip(entries);
+      await downloadZip(
+        downloadableResults.map((result) => ({
+          name: result.fileName,
+          blob: result.blob,
+        })),
+      );
     } finally {
       setIsDownloadingZip(false);
     }
-  }, [isDownloadingZip, items]);
+  }, [downloadableResults, isDownloadingZip]);
 
-  const canConvert = convertibleItems.length > 0;
+  const canConvert = convertibleItems.length > 0 && !hasPendingPdfMetadata;
+
+  const resultList = useMemo(
+    () =>
+      downloadableResults.map((result) => ({
+        id: result.id,
+        fileName: result.fileName,
+        size: result.size,
+        width: result.width,
+        height: result.height,
+        savedPercent: result.savedPercent,
+      })),
+    [downloadableResults],
+  );
 
   return (
     <div className="min-h-screen text-slate-100">
@@ -323,7 +529,11 @@ function App() {
                 <StatusChip label="Done" value={statusSummary.done} tone="emerald" />
                 <StatusChip label="Failed" value={statusSummary.failed} tone="rose" />
               </div>
-              <FileList items={items} onRemove={removeFile} />
+              <FileList
+                items={items}
+                onRemove={removeFile}
+                onPdfSelectionChange={updatePdfSelection}
+              />
             </div>
           </section>
 
@@ -334,6 +544,7 @@ function App() {
             <SettingsPanel
               settings={settings}
               supportedFormats={support.outputFormats}
+              hasPdfFiles={hasPdfFiles}
               disabled={isConverting}
               canConvert={canConvert}
               onSettingsChange={setSettings}
@@ -350,7 +561,7 @@ function App() {
           </h2>
           <ProgressBar total={totalCount} processed={processedCount} isActive={isConverting} />
           <ResultsPanel
-            items={items}
+            results={resultList}
             isDownloadingZip={isDownloadingZip}
             onDownloadOne={downloadSingle}
             onDownloadAll={() => {
@@ -437,6 +648,12 @@ function normalizeSettings(input: Partial<ConversionSettings>): ConversionSettin
         ? input.compression.targetUnit
         : DEFAULT_SETTINGS.compression.targetUnit,
     },
+    pdf: {
+      outputFormat: isPdfOutputFormat(input.pdf?.outputFormat)
+        ? input.pdf.outputFormat
+        : DEFAULT_SETTINGS.pdf.outputFormat,
+      renderScale: clampNumber(input.pdf?.renderScale, 0.5, 4, DEFAULT_SETTINGS.pdf.renderScale),
+    },
     concurrency: clampInteger(input.concurrency, 1, 6, DEFAULT_SETTINGS.concurrency),
   };
 }
@@ -459,6 +676,10 @@ function isCompressionMode(value: unknown): value is ConversionSettings['compres
 
 function isTargetSizeUnit(value: unknown): value is ConversionSettings['compression']['targetUnit'] {
   return value === 'KB' || value === 'MB';
+}
+
+function isPdfOutputFormat(value: unknown): value is ConversionSettings['pdf']['outputFormat'] {
+  return value === 'png' || value === 'jpg';
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {

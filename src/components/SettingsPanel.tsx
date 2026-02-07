@@ -1,9 +1,10 @@
-import type { ConversionSettings, OutputFormat, ResizeMode } from '../types';
+import type { ConversionSettings, OutputFormat, PdfOutputFormat, ResizeMode } from '../types';
 import { isLossyOutputFormat } from '../utils/support';
 
 interface SettingsPanelProps {
   settings: ConversionSettings;
   supportedFormats: OutputFormat[];
+  hasPdfFiles: boolean;
   disabled?: boolean;
   canConvert: boolean;
   onSettingsChange: (next: ConversionSettings) => void;
@@ -20,6 +21,7 @@ const FORMAT_LABELS: Record<OutputFormat, string> = {
 function SettingsPanel({
   settings,
   supportedFormats,
+  hasPdfFiles,
   disabled = false,
   canConvert,
   onSettingsChange,
@@ -56,6 +58,16 @@ function SettingsPanel({
     });
   };
 
+  const updatePdfSettings = (patch: Partial<ConversionSettings['pdf']>): void => {
+    onSettingsChange({
+      ...settings,
+      pdf: {
+        ...settings.pdf,
+        ...patch,
+      },
+    });
+  };
+
   return (
     <div className="space-y-5 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-5">
       <div>
@@ -76,6 +88,28 @@ function SettingsPanel({
             </option>
           ))}
         </select>
+      </div>
+
+      <div>
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-sm font-semibold text-slate-200">PDF export</p>
+          {!hasPdfFiles ? <span className="text-xs text-slate-500">No PDFs in queue</span> : null}
+        </div>
+
+        <select
+          value={settings.pdf.outputFormat}
+          className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 disabled:opacity-45"
+          disabled={disabled || !hasPdfFiles}
+          onChange={(event) => {
+            updatePdfSettings({
+              outputFormat: event.target.value as PdfOutputFormat,
+            });
+          }}
+        >
+          <option value="png">PNG</option>
+          <option value="jpg">JPG</option>
+        </select>
+        <p className="mt-1 text-xs text-slate-400">Used for PDF pages only. JPG uses the quality slider.</p>
       </div>
 
       <div>
